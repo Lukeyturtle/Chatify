@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>P2P Session-Style Chat + KLIPY GIFs</title>
+  <script src="https://unpkg.com"></script>
+  <style>
+    :root {
+      --bg: #121212;
+      --panel: #1e1e1e;
+      --accent: #00f782;
+      --text: #ffffff;
+      --muted: #888888;
+      --bubble-me: #005c30;
+      --bubble-them: #2a2a2a;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      display: flex; justify-content: center; align-items: center; height: 100vh;
+    }
+    .app {
+      width: 100%; max-width: 500px; height: 90vh; background: var(--panel);
+      border-radius: 12px; display: flex; flex-direction: column; overflow: hidden;
+      border: 1px solid #333; box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+    }
+    .header {
+      padding: 15px; background: #181818; border-bottom: 1px solid #333;
+    }
+    .header h2 { margin: 0 0 8px 0; font-size: 16px; color: var(--accent); display: flex; justify-content: space-between; }
+    .status { font-size: 12px; color: var(--muted); font-weight: normal; }
+    .id-box {
+      display: flex; gap: 6px; margin-bottom: 8px;
+    }
+    input {
+      background: #252525; border: 1px solid #3a3a3a; color: white;
+      padding: 8px 10px; border-radius: 6px; font-size: 13px; width: 100%; outline: none;
+    }
+    input:focus { border-color: var(--accent); }
+    button {
+      background: var(--accent); color: #000; border: none; padding: 8px 12px;
+      border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 13px; white-space: nowrap;
+    }
+    button:hover { opacity: 0.9; }
+    button.secondary { background: #333; color: white; }
+
+    /* Chat Area */
+    .messages {
+      flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+    }
+    .msg {
+      max-width: 75%; padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.4; word-wrap: break-word;
+    }
+    .msg.me { align-self: flex-end; background: var(--bubble-me); border-bottom-right-radius: 2px; }
+    .msg.them { align-self: flex-start; background: var(--bubble-them); border-bottom-left-radius: 2px; }
+    .msg.sys { align-self: center; background: transparent; color: var(--muted); font-size: 12px; text-align: center; }
+    .msg img { max-width: 100%; border-radius: 8px; display: block; margin-top: 4px; }
+
+    /* GIF Drawer */
+    .gif-drawer {
+      display: none; height: 220px; background: #181818; border-top: 1px solid #333;
+      flex-direction: column; padding: 10px;
+    }
+    .gif-drawer.open { display: flex; }
+    .gif-grid {
+      flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px;
+    }
+    .gif-grid img {
+      width: 100%; height: 80px; object-fit: cover; border-radius: 6px; cursor: pointer;
+    }
+    .gif-grid img:hover { outline: 2px solid var(--accent); }
+
+    /* Input Bar */
+    .input-bar {
+      padding: 12px; background: #181818; border-top: 1px solid #333; display: flex; gap: 8px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="app">
+  <div class="header">
+    <h2>
+      <span>🔒 P2P Session Chat</span>
+      <span class="status" id="status">Generating ID...</span>
+    </h2>
+    <div class="id-box">
+      <input type="text" id="my-id" readonly value="Generating...">
+      <button class="secondary" onclick="copyId()">Copy ID</button>
+    </div>
+    <div class="id-box" style="margin-bottom:0;">
+      <input type="text" id="peer-id" placeholder="Paste friend's Session ID...">
+      <button onclick="connectToPeer()">Connect</button>
+    </div>
+  </div>
+
+  <div class="messages" id="messages">
+    <div class="msg sys">Share your Session ID with a friend to start an end-to-end encrypted P2P chat. No servers store your messages.</div>
+  </div>
+
+  <!-- KLIPY GIF Picker -->
+  <div class="gif-drawer" id="gif-drawer">
+    <input type="text" id="gif-search" placeholder="Search KLIPY GIFs..." onkeyup="debouncedSearchGifs()">
+    <div class="gif-grid" id="gif-grid"></div>
+  </div>
+
+  <div class="input-bar">
+    <button class="secondary" onclick="toggleGifDrawer()">GIF</button>
+    <input type="text" id="msg-input" placeholder="Type a message..." onkeypress="if(event.key==='Enter') sendText()">
+    <button onclick="sendText()">Send</button>
+  </div>
+</div>
+
+<script>
+  // ==========================================
+  // PASTE YOUR FREE KLIPY APP KEY BELOW:
+  const KLIPY_API_KEY = "YOUR_KLIPY_API_KEY_HERE";
+  // ==========================================
+
+  function generateSessionId() {
+    const array = new Uint8Array(16);
+    crypto.getRandomValues(array);
+    return '05' + Array.from(array, b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  const mySessionId = generateSessionId();
+  const peer = new Peer(mySessionId);
+  let conn = null;
+
+  const statusEl = document.getElementById('status');
+  const myIdInput = document.getElementById('my-id');
+  const messagesEl = document.getElementById('messages');
+
+  peer.on('open', (id) => {
+    myIdInput.value = id;
+    statusEl.textContent = "● Online (Ready)";
+    statusEl.style.color = "#00f782";
+  });
+
+  peer.on('error', (err) => {
+    statusEl.textContent = "Error: " + err.type;
+    statusEl.style.color = "#ff5555";
+  });
+
+  peer.on('connection', (incomingConn) => {
+    conn = incomingConn;
+    setupConnection();
+    addSystemMsg("Friend connected to your session!");
+  });
+
+  function connectToPeer() {
+    const friendId = document.getElementById('peer-id').value.trim();
+    if (!friendId) return alert("Please enter a friend's Session ID.");
+    conn = peer.connect(friendId);
+    setupConnection();
+  }
+
+  function setupConnection() {
+    conn.on('open', () => {
+      statusEl.textContent = "● Connected P2P";
+      statusEl.style.color = "#00f782";
+      addSystemMsg("Secure P2P tunnel established.");
+    });
+
+    conn.on('data', (data) => {
+      if (data.type === 'text') {
+        addMessage(data.content, 'them');
+      } else if (data.type === 'gif') {
+        addGifMessage(data.url, 'them');
+      }
+    });
+
+    conn.on('close', () => {
+      statusEl.textContent = "● Disconnected";
+      statusEl.style.color = "#ff5555";
+      addSystemMsg("Friend disconnected.");
+    });
+  }
+
+  function sendText() {
+    const input = document.getElementById('msg-input');
+    const text = input.value.trim();
+    if (!text) return;
+    if (!conn || !conn.open) return alert("Connect to a friend first!");
+
+    conn.send({ type: 'text', content: text });
+    addMessage(text, 'me');
+    input.value = '';
+  }
+
+  function sendGif(url) {
+    if (!conn || !conn.open) return alert("Connect to a friend first!");
+    conn.send({ type: 'gif', url: url });
+    addGifMessage(url, 'me');
+    toggleGifDrawer();
+  }
+
+  function addMessage(text, sender) {
+    const div = document.createElement('div');
+    div.className = `msg ${sender}`;
+    div.textContent = text;
+    messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function addGifMessage(url, sender) {
+    const div = document.createElement('div');
+    div.className = `msg ${sender}`;
+    const img = document.createElement('img');
+    img.src = url;
+    div.appendChild(img);
+    messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function addSystemMsg(text) {
+    const div = document.createElement('div');
+    div.className = 'msg sys';
+    div.textContent = text;
+    messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function copyId() {
+    myIdInput.select();
+    navigator.clipboard.writeText(myIdInput.value);
+    alert("Session ID copied!");
+  }
+
+  let gifTimeout = null;
+  function toggleGifDrawer() {
+    const drawer = document.getElementById('gif-drawer');
+    drawer.classList.toggle('open');
+    if (drawer.classList.contains('open') && document.getElementById('gif-grid').innerHTML === '') {
+      fetchGifs('trending');
+    }
+  }
+
+  function debouncedSearchGifs() {
+    clearTimeout(gifTimeout);
+    gifTimeout = setTimeout(() => {
+      const q = document.getElementById('gif-search').value.trim();
+      fetchGifs(q || 'trending');
+    }, 450);
+  }
+
+  async function fetchGifs(query) {
+    const grid = document.getElementById('gif-grid');
+    if (KLIPY_API_KEY === "YOUR_KLIPY_API_KEY_HERE") {
+      grid.innerHTML = `<div style="grid-column: span 3; color: #aaa; font-size: 12px; padding: 10px;">
+        ⚠️ Add your free KLIPY API key in the HTML code to load live GIFs!
+      </div>`;
+      return;
+    }
+
+    const baseUrl = `https://klipy.com{KLIPY_API_KEY}/gifs`;
+    const endpoint = query === 'trending'
+      ? `${baseUrl}/trending?per_page=18&customer_id=${mySessionId}`
+      : `${baseUrl}/search?q=${encodeURIComponent(query)}&per_page=18&customer_id=${mySessionId}`;
+
+    try {
+      const res = await fetch(endpoint);
+      const json = await res.json();
+      const items = json?.data?.data || [];
+      grid.innerHTML = '';
+
+      if (items.length === 0) {
+        grid.innerHTML = `<div style="grid-column: span 3; color: #888; font-size: 12px; padding: 10px;">No GIFs found.</div>`;
+        return;
+      }
+
+      items.forEach(item => {
+        const previewUrl = item.file?.sm?.webp?.url || item.file?.sm?.gif?.url;
+        const fullUrl = item.file?.md?.gif?.url || item.file?.hd?.gif?.url;
+        if (!previewUrl || !fullUrl) return;
+
+        const img = document.createElement('img');
+        img.src = previewUrl;
+        img.loading = "lazy";
+        img.onclick = () => sendGif(fullUrl);
+        grid.appendChild(img);
+      });
+    } catch (e) {
+      grid.innerHTML = `<div style="grid-column: span 3; color: #ff5555; font-size: 12px;">Failed to load KLIPY GIFs.</div>`;
+    }
+  }
+</script>
+</body>
+</html>
